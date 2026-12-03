@@ -15,6 +15,59 @@ import struct
 import sys
 from collections import defaultdict
 
+# Exact frame counts for the retail 1.31 data. They are intentionally pinned:
+# a silent change in which archive or entry is selected should fail the check.
+EXPECTED_COUNTS = {
+    "unit": 6912,
+    "unit_icon": 198,
+    "monster": 48,
+    "item": 152,
+    "city": 544,
+    "city_icon": 56,
+    "terrain": 1751,
+    "map_feature": 238,
+    "battle_terrain": 2447,
+    "projectile": 486,
+    "battle_effect": 369,
+    "spell_effect": 503,
+    "event": 30,
+    "wizard": 180,
+    "font": 752,
+    "total": 14666,
+}
+
+# A representative sprite from every art family the extractor is meant to cover.
+REQUIRED_IDS = {
+    "MONSTER/Fire_Elemental/0": "monster portrait (retail text card)",
+    "FIGURE11/FIREELEM/0": "Fire Elemental combat figure",
+    "ITEMS/sword1/0": "item icon",
+    "ITEMISC/sword/0": "item slot icon",
+    "BACKGRND/food_icon/0": "city-view food icon",
+    "BACKGRND/production_icon/0": "city-view production icon",
+    "BACKGRND/gold_icon/0": "city-view gold icon",
+    "BACKGRND/power_icon/0": "city-view power icon",
+    "MAPBACK/mithril/0": "map mineral feature",
+    "MAPBACK/unowned_tower/0": "map site feature",
+    "EVENTS/METEOR/0": "random event card",
+    "RELOAD/LAIR/0": "lair/dungeon encounter card",
+    "COMBAT/grass_1/0": "battle terrain tile",
+    "CMBTCITY/CITYBASE/0": "battle city tile",
+    "CMBMAGIC/ARROW/0": "combat missile",
+    "CMBTFX/Fireball/0": "combat spell effect",
+    "SPECFX/Earth_lore/0": "overland spell effect",
+    "FONTS/font0_65/0": "bitmap font glyph",
+}
+
+# A few labels that must survive the display-name mapping.
+LABEL_CHECKS = {
+    "MONSTER/Fire_Elemental/0": "Fire Elemental",
+    "FIGURE11/FIREELEM/0": "Fire Elemental",
+    "COMBAT/grass_1/0": "grass 1",
+    "TERRAIN/tile162/0": "grassland",
+    "UNITS2/STATFIG2_78": "Nagas",
+    "FONTS/font0_65/0": "tiny font 'A'",
+}
+
 
 def png_size(path: str) -> tuple[int, int]:
     with open(path, "rb") as f:
@@ -52,9 +105,11 @@ def check_sheet(out_dir: str, errors: list[str]) -> int:
 
     for i, s in enumerate(sprites):
         for key in ("id", "category", "archive", "entry", "frame", "frames",
-                    "x", "y", "w", "h"):
+                    "x", "y", "w", "h", "label", "empty"):
             if key not in s:
                 errors.append(f"sprite {i}: missing {key}")
+        if not s.get("label"):
+            errors.append(f"sprite {i}: empty label")
         sid = s.get("id", f"#{i}")
         if sid in ids:
             errors.append(f"duplicate id: {sid}")
@@ -86,6 +141,39 @@ def check_sheet(out_dir: str, errors: list[str]) -> int:
             errors.append(f"count[{category}]={counts.get(category)}, JSON has {count}")
     if counts.get("total") != len(sprites):
         errors.append(f"count[total]={counts.get('total')}, JSON has {len(sprites)}")
+
+    for category, expected in EXPECTED_COUNTS.items():
+        if counts.get(category) != expected:
+            errors.append(f"count[{category}]={counts.get(category)}, expected {expected}")
+
+    for sid, description in REQUIRED_IDS.items():
+        if sid not in ids:
+            errors.append(f"missing {description}: {sid}")
+
+    by_id = {s.get("id"): s for s in sprites}
+    for sid, expected in LABEL_CHECKS.items():
+        found = by_id.get(sid)
+        if found is not None and found.get("label") != expected:
+            errors.append(f"{sid}: label {found.get('label')!r}, expected {expected!r}")
+
+    # Fonts are 8 faces x 94 ASCII glyphs, each with its own metrics.
+    fonts = [s for s in sprites if s.get("category") == "font"]
+    if len(fonts) != 752:
+        errors.append(f"font glyphs: {len(fonts)}, expected 752")
+    face_counts: dict[int, int] = defaultdict(int)
+    for s in fonts:
+        for key in ("font", "fontIndex", "character", "code", "advance"):
+            if key not in s:
+                errors.append(f"{s.get('id')}: missing {key}")
+                break
+        if s.get("advance") != s.get("w", 0) + 1:
+            errors.append(f"{s.get('id')}: advance {s.get('advance')} != width+1")
+        if s.get("character") != chr(s.get("code", 0)):
+            errors.append(f"{s.get('id')}: character/code mismatch")
+        face_counts[s.get("fontIndex")] += 1
+    for face, count in face_counts.items():
+        if count != 94:
+            errors.append(f"font {face}: {count} glyphs, expected 94")
 
     return len(sprites)
 
@@ -126,6 +214,21 @@ def check_stats(out_dir: str, errors: list[str]) -> tuple[int, int, int, int]:
             or armory.get("prerequisites") != ["Barracks"]:
         errors.append(f"Armory: {armory!r}, expected 80/upkeep 2/prereq Barracks")
 
+    # Every mapped record keeps its undecoded bytes as hex.
+    for name, records, size in (("units", units, 36), ("buildings", buildings, 52),
+                                ("terrain", terrain, 6), ("spells", spells, 36)):
+        for i, record in enumerate(records):
+            raw = record.get("raw") or ""
+            if len(raw) != size * 2:
+                errors.append(f"{name}[{i}].raw has {len(raw)} hex chars, expected {size * 2}")
+                break
+
+    if spells:
+        first = spells[0]
+        for key in ("effectFamily", "effectParam", "flags"):
+            if key not in first:
+                errors.append(f"spell 0: missing {key}")
+
     def terrain_at(i: int, field: str, expected: int) -> None:
         if i < len(terrain) and terrain[i].get(field) != expected:
             errors.append(f"terrain[{i}].{field}={terrain[i].get(field)}, expected {expected}")
@@ -142,10 +245,24 @@ def check_stats(out_dir: str, errors: list[str]) -> tuple[int, int, int, int]:
     return len(units), len(buildings), len(terrain), len(spells)
 
 
+def check_json_layout(out_dir: str, errors: list[str]) -> None:
+    """Every JSON file is written as one line with no BOM."""
+    for rel in ("manifest.json", os.path.join("sheet", "mom_sprites.json"),
+                os.path.join("sheet", "mom_stats.json")):
+        path = os.path.join(out_dir, rel)
+        with open(path, "rb") as f:
+            raw = f.read()
+        if raw.startswith(b"\xef\xbb\xbf"):
+            errors.append(f"{rel}: JSON has a UTF-8 BOM")
+        if b"\n" in raw or b"\r" in raw:
+            errors.append(f"{rel}: JSON is not single-line")
+
+
 def main() -> int:
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "extract_output"
     errors: list[str] = []
     try:
+        check_json_layout(out_dir, errors)
         sprites = check_sheet(out_dir, errors)
         units, buildings, terrain, spells = check_stats(out_dir, errors)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:

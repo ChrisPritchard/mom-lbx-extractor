@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MomExtract;
 
@@ -8,8 +7,11 @@ namespace MomExtract;
 /// Packs the game's entity art into one deterministic sheet plus a JSON index.
 ///
 /// This sheet is the extractor's only image output: combat units (every frame),
-/// unit status icons, monster portraits, city art (screen buildings/walls and
-/// map city markers), overland terrain and wizard/hero portraits.
+/// unit status icons, monster portraits, item icons, city art (screen buildings/
+/// walls and map markers), city-view resource icons, overland terrain, map
+/// features (sites, ores, nodes, roads), battle terrain and city-combat tiles,
+/// battle missiles/spell effects, overland spell effects, event and lair cards,
+/// and wizard/hero portraits.
 ///
 /// Items are grouped into horizontal bands by category, then shelf-packed at
 /// 4096 px wide with 2 px padding. Within a band the ordering is height, then
@@ -23,12 +25,10 @@ public static class SheetBuilder
     public const int Gutter = 8;
 
     private static readonly string[] CategoryOrder =
-        { "unit", "unit_icon", "monster", "city", "terrain", "wizard" };
-
-    private static readonly JsonSerializerOptions JsonOpts = new()
     {
-        WriteIndented = false,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        "unit", "unit_icon", "monster", "item", "city", "city_icon",
+        "terrain", "map_feature", "battle_terrain", "projectile",
+        "battle_effect", "spell_effect", "event", "wizard", "font",
     };
 
     /// <summary>Which archives feed the sheet, and where their frames go.</summary>
@@ -37,20 +37,45 @@ public static class SheetBuilder
         public required string Category { get; init; }
         public required string Subcategory { get; init; }
         public required int Rank { get; init; }
-        public string[]? OnlyEntries { get; init; }
+        public string[]? OnlyEntryNames { get; init; }
+        public string[]? OnlyEntryNamePrefixes { get; init; }
+        public string[]? ExcludeEntryNames { get; init; }
         public int? OnlyWidth { get; init; }
         public int? OnlyHeight { get; init; }
 
-        public bool Matches(string name, LbxImage image)
+        public bool Matches(LbxEntry entry, LbxImage image)
         {
-            if (OnlyEntries != null
-                && !OnlyEntries.Contains(name, StringComparer.OrdinalIgnoreCase))
+            if (OnlyEntryNames != null
+                && !OnlyEntryNames.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
+                return false;
+            if (OnlyEntryNamePrefixes != null
+                && !OnlyEntryNamePrefixes.Any(p => entry.Name.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                return false;
+            if (ExcludeEntryNames != null
+                && ExcludeEntryNames.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
                 return false;
             if (OnlyWidth is { } width && image.Width != width)
                 return false;
             if (OnlyHeight is { } height && image.Height != height)
                 return false;
             return true;
+        }
+    }
+
+    /// <summary>
+    /// One archive can feed more than one band. Rules are tried in order, so a
+    /// narrow rule (for example MAPBACK's city markers) wins over the catch-all.
+    /// </summary>
+    public sealed class ArchivePlan
+    {
+        public required Source[] Rules { get; init; }
+
+        public Source? Match(LbxEntry entry, LbxImage image)
+        {
+            foreach (var rule in Rules)
+                if (rule.Matches(entry, image))
+                    return rule;
+            return null;
         }
     }
 
@@ -68,6 +93,12 @@ public static class SheetBuilder
         public required int Height { get; init; }
         public required byte[] Rgba { get; init; }
         public required int SortKey { get; init; }
+        public string? Label { get; init; }
+        public string? FontName { get; init; }
+        public int? FontIndex { get; init; }
+        public string? Character { get; init; }
+        public int? Code { get; init; }
+        public int? Advance { get; init; }
 
         public int X;
         public int Y;
@@ -76,10 +107,10 @@ public static class SheetBuilder
 
     private sealed record Band(string Category, int Height, List<SheetFrame> Items);
 
-    private static readonly Dictionary<string, Source> Sources = BuildSources();
+    private static readonly Dictionary<string, ArchivePlan> Sources = BuildSources();
 
-    public static Source? SourceFor(string archive) =>
-        Sources.TryGetValue(archive, out var source) ? source : null;
+    public static ArchivePlan? SourceFor(string archive) =>
+        Sources.TryGetValue(archive, out var plan) ? plan : null;
 
     public static (string Png, string Json, int Sprites, int Width, int Height) Write(
         IReadOnlyList<SheetFrame> frames, string outDir, string baseName = "mom_sprites",
@@ -178,7 +209,16 @@ public static class SheetBuilder
                 y = f.SheetY,
                 w = f.Width,
                 h = f.Height,
+                label = HeroNames.Identify(f.Archive, f.Entry)
+                    ?? FigureNames.Identify(f.Group)
+                    ?? f.Label,
+                font = f.FontName,
+                fontIndex = f.FontIndex,
+                character = f.Character,
+                code = f.Code,
+                advance = f.Advance,
                 blank = f.Width == 1 && f.Height == 1,
+                empty = Array.TrueForAll(f.Rgba, b => b == 0),
             }).ToArray();
 
         var categories = CategoryOrder
@@ -198,8 +238,8 @@ public static class SheetBuilder
 
         var document = new
         {
-            version = 1,
-            generator = "momextract --sheet",
+            version = 2,
+            generator = "momextract",
             sheet = new
             {
                 file = Path.GetFileName(pngPath),
@@ -212,7 +252,7 @@ public static class SheetBuilder
             sprites,
         };
 
-        File.WriteAllText(jsonPath, JsonSerializer.Serialize(document, JsonOpts),
+        File.WriteAllText(jsonPath, JsonSerializer.Serialize(document, JsonOutput.Options),
             new UTF8Encoding(false));
 
         return (pngPath, jsonPath, frames.Count, maxWidth, height);
@@ -234,71 +274,108 @@ public static class SheetBuilder
         return (name, "1");
     }
 
-    private static Dictionary<string, Source> BuildSources()
+    private static Dictionary<string, ArchivePlan> BuildSources()
     {
-        var sources = new Dictionary<string, Source>(StringComparer.OrdinalIgnoreCase);
+        var sources = new Dictionary<string, ArchivePlan>(StringComparer.OrdinalIgnoreCase);
 
+        void Add(string archive, params Source[] rules) =>
+            sources[archive] = new ArchivePlan { Rules = rules };
+
+        static Source Rule(string category, string subcategory, int rank,
+            string[]? entryNames = null, string[]? entryNamePrefixes = null,
+            string[]? excludeEntryNames = null, int? width = null, int? height = null) => new()
+        {
+            Category = category,
+            Subcategory = subcategory,
+            Rank = rank,
+            OnlyEntryNames = entryNames,
+            OnlyEntryNamePrefixes = entryNamePrefixes,
+            ExcludeEntryNames = excludeEntryNames,
+            OnlyWidth = width,
+            OnlyHeight = height,
+        };
+
+        static Source Unit(string subcategory, int rank) =>
+            Rule("unit", subcategory, rank);
+
+        // Combat figures: 216 art sets over the 16 archives.
         for (int i = 1; i <= 9; i++)
-            sources[$"FIGURES{i}"] = Unit("combat_figures", i - 1);
+            Add($"FIGURES{i}", Unit("combat_figures", i - 1));
         for (int i = 10; i <= 16; i++)
-            sources[$"FIGURE{i}"] = Unit("combat_figures", 8 + (i - 9));
+            Add($"FIGURE{i}", Unit("combat_figures", 8 + (i - 9)));
 
-        sources["UNITS1"] = new Source
-        {
-            Category = "unit_icon", Subcategory = "status_icons", Rank = 0,
-        };
-        sources["UNITS2"] = new Source
-        {
-            Category = "unit_icon", Subcategory = "status_icons", Rank = 1,
-        };
+        Add("UNITS1", Rule("unit_icon", "status_icons", 0));
+        Add("UNITS2", Rule("unit_icon", "status_icons", 1));
 
-        sources["MONSTER"] = new Source
-        {
-            Category = "monster", Subcategory = "monster_portraits", Rank = 0,
-        };
+        Add("MONSTER", Rule("monster", "monster_portraits", 0));
 
-        sources["CITYSCAP"] = new Source
-        {
-            Category = "city", Subcategory = "city_art", Rank = 0,
-        };
-        sources["CITYWALL"] = new Source
-        {
-            Category = "city", Subcategory = "city_art", Rank = 1,
-        };
-        sources["MAPBACK"] = new Source
-        {
-            Category = "city", Subcategory = "map_city_icons", Rank = 2,
-            OnlyEntries = new[] { "MAPCITY", "CITYNOWA" },
-        };
+        // Item art: the 116 inventory pictures, then the power/slot/tile overlays.
+        Add("ITEMS", Rule("item", "item_icons", 0));
+        Add("ITEMISC", Rule("item", "item_misc", 1));
 
-        sources["WIZARDS"] = new Source
-        {
-            Category = "wizard", Subcategory = "wizard_and_hero_icons", Rank = 0,
-        };
-        sources["LILWIZ"] = new Source
-        {
-            Category = "wizard", Subcategory = "wizard_and_hero_icons", Rank = 1,
-        };
-        sources["MOODWIZ"] = new Source
-        {
-            Category = "wizard", Subcategory = "wizard_and_hero_icons", Rank = 2,
-        };
-        sources["PORTRAIT"] = new Source
-        {
-            Category = "wizard", Subcategory = "wizard_and_hero_icons", Rank = 3,
-        };
-        sources["WIZLAB"] = new Source
-        {
-            Category = "wizard", Subcategory = "wizard_and_hero_icons", Rank = 4,
-            OnlyWidth = 84, OnlyHeight = 107,
-        };
+        // City screen: isometric buildings, walls, and the population/resource icons.
+        Add("CITYSCAP", Rule("city", "city_art", 0));
+        Add("CITYWALL", Rule("city", "city_art", 1));
+        Add("BACKGRND", Rule("city_icon", "city_view_icons", 0,
+            entryNamePrefixes: new[] { "CITYICON", "CITYICO2", "CITYICO3" }));
+
+        // Overland map features. MAPBACK's city markers stay in the city band;
+        // everything else (sites, ores, nodes, roads, masks) is map art.
+        Add("MAPBACK",
+            Rule("city", "map_city_icons", 2,
+                entryNames: new[] { "MAPCITY", "CITYNOWA" }),
+            Rule("map_feature", "map_features", 0,
+                excludeEntryNames: new[] { "MAPCITY", "CITYNOWA" }));
+
+        // Resource carries the chaos water/river tiles and the curse animations
+        // that are not in CMBTFX; the old per-archive extraction identified these.
+        Add("RESOURCE",
+            Rule("battle_effect", "combat_curses", 1,
+                entryNames: new[] { "CURSES", "WEB" }),
+            Rule("map_feature", "map_animations", 1,
+                entryNames: new[] { "CHAOSRIV", "CHAOSWAT" }));
+
+        // CHRIVER repeats the chaos water/curses but also holds the nine-frame
+        // volcano animation, which the overland renderer raises with the spell.
+        Add("CHRIVER", Rule("map_feature", "map_animations", 2,
+            entryNamePrefixes: new[] { "VOLCA" }));
+
+        // Battle scene: terrain tiles, city-combat tiles, walls and wall rising.
+        Add("COMBAT", Rule("battle_terrain", "combat_terrain", 0));
+        Add("DESERT", Rule("battle_terrain", "combat_terrain_alt", 1));
+        Add("TUNDRA", Rule("battle_terrain", "combat_terrain_alt", 2));
+        Add("CMBGRASS", Rule("battle_terrain", "combat_terrain_variants", 3));
+        Add("CMBGRASC", Rule("battle_terrain", "combat_terrain_variants", 4));
+        Add("CMBDESRT", Rule("battle_terrain", "combat_terrain_variants", 5));
+        Add("CMBDESRC", Rule("battle_terrain", "combat_terrain_variants", 6));
+        Add("CMBMOUNT", Rule("battle_terrain", "combat_terrain_variants", 7));
+        Add("CMBMOUNC", Rule("battle_terrain", "combat_terrain_variants", 8));
+        Add("CMBTUNDR", Rule("battle_terrain", "combat_terrain_variants", 9));
+        Add("CMBTUNDC", Rule("battle_terrain", "combat_terrain_variants", 10));
+        Add("CMBTCITY", Rule("battle_terrain", "combat_city", 11));
+        Add("CMBTWALL", Rule("battle_terrain", "combat_walls", 12));
+        Add("WALLRISE", Rule("battle_terrain", "combat_walls", 13));
+
+        // Combat missiles and spell effects.
+        Add("CMBMAGIC", Rule("projectile", "combat_missiles", 0));
+        Add("CMBTFX", Rule("battle_effect", "combat_spell_effects", 0));
+
+        // Overland spell effects and global-enchantment icons.
+        Add("SPECFX", Rule("spell_effect", "overland_spell_effects", 0));
+
+        // Random-event cards, then the lair/dungeon encounter illustrations.
+        Add("EVENTS", Rule("event", "random_events", 0));
+        Add("RELOAD", Rule("event", "lair_encounters", 1,
+            entryNames: new[] { "LAIR", "CHAOS", "NATURE", "WATER", "TREASUR2" }));
+
+        // Wizard and hero portraits.
+        Add("WIZARDS", Rule("wizard", "wizard_and_hero_icons", 0));
+        Add("LILWIZ", Rule("wizard", "wizard_and_hero_icons", 1));
+        Add("MOODWIZ", Rule("wizard", "wizard_and_hero_icons", 2));
+        Add("PORTRAIT", Rule("wizard", "wizard_and_hero_icons", 3));
+        Add("WIZLAB", Rule("wizard", "wizard_and_hero_icons", 4, width: 84, height: 107));
 
         return sources;
-
-        static Source Unit(string subcategory, int rank) => new()
-        {
-            Category = "unit", Subcategory = subcategory, Rank = rank,
-        };
     }
 
     private static void Blit(byte[] dst, int dstWidth, SheetFrame frame)

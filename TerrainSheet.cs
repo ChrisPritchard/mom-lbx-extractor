@@ -1,4 +1,4 @@
-﻿namespace MomExtract;
+namespace MomExtract;
 
 /// <summary>
 /// Decodes TERRAIN.LBX into the sheet's terrain frames. The tile bank holds two
@@ -259,6 +259,39 @@ public static class TerrainSheet
             if (tundraMasks[m] != 0) needed.Add(tundraMasks[m]);
         }
 
+        // Human-readable labels for the tile bank. Base terrain wins over joins,
+        // and a sprite that is merely the fallback shore art is not relabelled as
+        // a river mouth. These identify the role, not the exact join mask.
+        var labels = new Dictionary<int, string>();
+        void Label(int sprite, string name)
+        {
+            if (sprite > 0)
+                labels.TryAdd(sprite, name);
+        }
+
+        foreach (var (name, ids) in terrainSprites)
+            for (int i = 0; i < ids.Length; i++)
+                Label(ids[i], i == 0 ? name : $"{name} variant {i + 1}");
+        foreach (var (name, ids) in nodeSprites)
+            foreach (int id in ids)
+                Label(id, $"{name} node");
+        for (int v = 0; v < 16; v++)
+        {
+            Label(mountainMasks[v], $"mountain mask {v}");
+            Label(hillMasks[v], $"hill mask {v}");
+        }
+        foreach (int id in riverSprites)
+            Label(id, $"river tile {id}");
+        for (int m = 1; m < 256; m++)
+        {
+            Label(shoreMap[m], $"shore tile {shoreMap[m]}");
+            Label(desertMasks[m], $"desert join tile {desertMasks[m]}");
+            Label(tundraMasks[m], $"tundra join tile {tundraMasks[m]}");
+        }
+        foreach (var masks in riverMouths.Values)
+            for (int m = 0; m < 256; m++)
+                Label(masks[m], $"river mouth tile {masks[m]}");
+
         // The bank holds a second, parallel table at +762 for Myrror. Shifting the
         // sprite ids is enough: the mask tables store ids, not indices.
         CollectTerrainSet("TERRAIN", 0);
@@ -305,6 +338,9 @@ public static class TerrainSheet
                         Height = H,
                         Rgba = frameRgba,
                         SortKey = (offset == 0 ? 0 : 1) * 100_000 + sprite,
+                        Label = labels.TryGetValue(sprite - offset, out string? label)
+                            ? label
+                            : $"terrain sprite {sprite}",
                     });
                 }
             }

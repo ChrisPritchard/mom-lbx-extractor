@@ -1,7 +1,5 @@
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace MomExtract;
 
@@ -16,16 +14,27 @@ namespace MomExtract;
 /// </summary>
 public static class StatsBuilder
 {
-    private static readonly JsonSerializerOptions JsonOpts = new()
+    /// <summary>
+    /// Status-icon labels for the sheet: "UNITS1:28" (entry index) -> unit name.
+    /// Hero frames 1..35 are resolved separately by HeroNames; this covers the
+    /// roster icons that follow them.
+    /// </summary>
+    public static Dictionary<string, string>? BuildIconLabels(string dataDir)
     {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    };
+        string? exe = FindExe(dataDir);
+        var units = exe != null ? UnitTable.Decode(exe) : null;
+        if (units == null)
+            return null;
+
+        var icons = UnitIconTable.Decode(units);
+        var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < icons.Count && i < units.Count; i++)
+            labels.TryAdd($"{icons[i].Archive}:{icons[i].Frame - 1}", units[i].Name);
+        return labels;
+    }
 
     public static (string Path, int Units, int Buildings, int TerrainTypes, int Spells) Write(
-        string outDir, string gamePath, IReadOnlyList<string> lbxFiles)
+        string outDir, string dataDir, IReadOnlyList<string> lbxFiles)
     {
         var archives = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (string file in lbxFiles)
@@ -34,7 +43,7 @@ public static class StatsBuilder
             archives.TryAdd(name, file);
         }
 
-        string? exe = FindExe(gamePath);
+        string? exe = FindExe(dataDir);
         var units = exe != null ? UnitTable.Decode(exe) : null;
         var icons = units != null ? UnitIconTable.Decode(units) : new List<UnitIconTable.Icon>();
         var roster = exe != null ? UnitNames.Decode(exe) : null;
@@ -69,6 +78,7 @@ public static class StatsBuilder
                     hits = u.Hits,
                     figures = u.Figures,
                     realmByte = u.RealmByte,
+                    raw = u.Raw,
                 });
             }
         }
@@ -79,9 +89,9 @@ public static class StatsBuilder
 
         var document = new
         {
-            version = 1,
+            version = 2,
             generator = "momextract",
-            source = gamePath,
+            source = dataDir,
             counts = new
             {
                 units = unitRecords.Count,
@@ -98,7 +108,8 @@ public static class StatsBuilder
                      + "realmByte +27, hits +32, figures +35. cost is production for normal "
                      + "units and magic power for summons. realmByte is the raw byte; for "
                      + "normal units it indexes the race list, for summons it is a realm/"
-                     + "category. hero/icon identify the unit's UNITS1/UNITS2 status picture.",
+                     + "category. hero/icon identify the unit's UNITS1/UNITS2 status picture. "
+                     + "raw is the full 36-byte record, so undecoded bytes are preserved.",
                 records = unitRecords,
             },
             buildings = new
@@ -108,7 +119,8 @@ public static class StatsBuilder
                 note = "20-byte name, prerequisite A +22, prerequisite B +24 (0/0xFFFF = "
                      + "none), upkeep +32 (stored negative), production cost +44, category "
                      + "+50. The first record (None) is skipped. Per-turn economic effects "
-                     + "are a manual-sourced overlay, not BUILDDAT.",
+                     + "are a manual-sourced overlay, not BUILDDAT. raw is the full 52-byte "
+                     + "record.",
                 records = buildingRecords,
             },
             terrain = new
@@ -119,7 +131,8 @@ public static class StatsBuilder
                      + "+1 foot, +2 forester, +3 mountainwalk, +4 swimming, +5 sailing. "
                      + "Values are half movement points; 255 means impassable. The mapping "
                      + "from these ids to named terrain types is not decoded; city "
-                     + "food/production yields are a manual-sourced overlay, not TERRSTAT.",
+                     + "food/production yields are a manual-sourced overlay, not TERRSTAT. "
+                     + "raw is the full 6-byte record.",
                 records = terrainRecords,
             },
             spells = new
@@ -127,8 +140,10 @@ public static class StatsBuilder
                 source = "SPELLDAT.LBX",
                 recordSize = 36,
                 note = "Decoded by SpellTable: name, realm, rarity, combat, kind, type, "
-                     + "casting/research cost, effect family and summon unit. Spell effects "
-                     + "are a manual-sourced overlay, not in this archive.",
+                     + "casting/research cost, effect family and summon unit. effectParam is "
+                     + "the raw effect-family parameter (summon unit id for summons, otherwise "
+                     + "ability/flag bits); flags is the trailing u16; raw is the full 36-byte "
+                     + "record. Spell effects are a manual-sourced overlay, not in this archive.",
                 records = spellRecords,
             },
             vocabulary = new
@@ -145,7 +160,7 @@ public static class StatsBuilder
         string dir = Path.Combine(outDir, "sheet");
         Directory.CreateDirectory(dir);
         string path = Path.Combine(dir, "mom_stats.json");
-        File.WriteAllText(path, JsonSerializer.Serialize(document, JsonOpts),
+        File.WriteAllText(path, JsonSerializer.Serialize(document, JsonOutput.Options),
             new UTF8Encoding(false));
 
         Console.WriteLine($"  stats: {unitRecords.Count} units, {buildingRecords.Count} buildings, "
@@ -184,6 +199,7 @@ public static class StatsBuilder
                 upkeep,
                 prerequisites = prereqs,
                 category,
+                raw = Convert.ToHexString(b),
             });
         }
         return result;
@@ -209,6 +225,7 @@ public static class StatsBuilder
                 mountainwalk = b[3],
                 swimming = b[4],
                 sailing = b[5],
+                raw = Convert.ToHexString(b),
             });
         }
         return result;
@@ -232,7 +249,10 @@ public static class StatsBuilder
             castingCost = s.CastingCost,
             researchCost = s.ResearchCost,
             effectFamily = s.EffectFamily,
+            effectParam = s.EffectParam,
+            flags = s.Flags,
             summonUnit = s.SummonUnit,
+            raw = s.Raw,
         }).ToList();
     }
 
@@ -245,12 +265,18 @@ public static class StatsBuilder
         return index < lbx.Entries.Count ? lbx.Entries[index].Data : null;
     }
 
-    private static string? FindExe(string gamePath)
+    private static string? FindExe(string dataDir)
     {
         foreach (string name in new[] { "MAGIC.EXE", "MOM.EXE" })
         {
+            // The data directory used for the archives is authoritative; only
+            // search below it as a fallback for unusual layouts.
+            string direct = Path.Combine(dataDir, name);
+            if (File.Exists(direct))
+                return direct;
+
             string? exe = Directory
-                .EnumerateFiles(gamePath, name, SearchOption.AllDirectories)
+                .EnumerateFiles(dataDir, name, SearchOption.AllDirectories)
                 .FirstOrDefault();
             if (exe != null)
                 return exe;

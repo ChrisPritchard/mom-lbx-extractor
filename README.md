@@ -12,6 +12,9 @@ extract_output/
   sheet/mom_stats.json       decoded game statistics
 ```
 
+All three JSON files are written as a single line with no BOM, so the
+manifest, sprite index and statistics file are consistent.
+
 There is no game-engine dependency and no per-archive output. No game data is
 committed; the tool must be run against your own copy of the game. The
 screenshots below are derived output from a legally-owned install.
@@ -20,16 +23,18 @@ screenshots below are derived output from a legally-owned install.
 
 ![Combined sheet overview](docs/screenshots/sheet-overview.png)
 
-The full 4096×2508 page, downscaled. The sheet is 9,633 frames in six bands:
-unit figures, status icons, monsters, city art, terrain, wizard/hero portraits.
+The full page, downscaled. The sheet is 14,666 frames in fifteen horizontal
+bands: unit figures, status icons, monsters, items, city art, city-view icons,
+terrain, map features, battle terrain, missiles, battle effects, spell effects,
+events, wizard/hero portraits and bitmap fonts.
 
 | Unit figures | City + terrain |
 | --- | --- |
 | ![Unit band](docs/screenshots/units.png) | ![City and terrain bands](docs/screenshots/city-terrain.png) |
 
-| Wizard and hero portraits |
-| --- |
-| ![Wizard portraits](docs/screenshots/wizards.png) |
+| Battle scene | Wizard and hero portraits |
+| --- | --- |
+| ![Battle bands](docs/screenshots/battle.png) | ![Wizard portraits](docs/screenshots/wizards.png) |
 
 ## Build and run
 
@@ -44,8 +49,12 @@ dotnet run -c Release -- \
 ```
 
 `--game` auto-detects the usual Steam/GOG install folders when omitted. It
-scans recursively for `*.LBX` and uses the directory containing the most
-archives, so both the Steam "Official Release" folder and a GOG install work.
+scans recursively for `*.LBX`, picks the directory containing the most archives,
+and uses that directory for both the archives and `MAGIC.EXE`. A Steam install
+ships two data folders with the same archive count; the ordinal path tie-break
+selects `Master of Magic Community Patch` before `Master of Magic Official
+Release`. Pass `--game` pointing directly at one of those folders to extract the
+other.
 
 Validate the result with the bundled checker (no third-party packages):
 
@@ -53,20 +62,37 @@ Validate the result with the bundled checker (no third-party packages):
 python verify.py extract_output
 ```
 
+The checker pins the frame counts, requires one representative sprite from every
+art family, verifies that the three JSON files are single-line without a BOM,
+and re-checks the game-statistics values below.
+
+The extraction was also cross-checked against the historical per-archive atlases
+from the `slop-work/mom-reborn` prototype: every archive shared with that
+extraction matches frame-for-frame and pixel-for-pixel.
+
 ## Sprite sheet
 
-One 4096-wide page in six horizontal bands, 2 px padding, animation frames
+One 4096-wide page in horizontal bands, 2 px padding, animation frames
 adjacent. Measured on the retail data:
 
 | Category | Frames | Contents |
 | --- | ---: | --- |
 | `unit` | 6,912 | `FIGURES*` combat figures: 216 creature/race art sets × 8 orientations × 4 frames |
 | `unit_icon` | 198 | `UNITS1`/`UNITS2` status icons |
-| `monster` | 48 | `MONSTER` large portraits (5 are 1×1 placeholders) |
-| `city` | 544 | `CITYSCAP`/`CITYWALL` screen art + `MAPBACK` walled/unwalled map markers |
+| `monster` | 48 | `MONSTER` large portraits (5 are 1×1 placeholders; 1 is a text card) |
+| `item` | 152 | `ITEMS` inventory icons + `ITEMISC` power/slot/tile overlays |
+| `city` | 544 | `CITYSCAP`/`CITYWALL` screen art + `MAPBACK` walled/unwalled city markers |
+| `city_icon` | 56 | `BACKGRND` city-view food/production/gold/power/research icons, workers, farmers and rebels |
 | `terrain` | 1,751 | `TERRAIN` Arcanus and Myrror tiles |
+| `map_feature` | 238 | `MAPBACK` sites, minerals, magic nodes, roads and masks + `RESOURCE`/`CHRIVER` chaos water, rivers and volcano animation |
+| `battle_terrain` | 2,447 | `COMBAT`/`DESERT`/`TUNDRA` and eight `CMB*` tile banks, `CMBTCITY`, `CMBTWALL`, `WALLRISE` |
+| `projectile` | 486 | `CMBMAGIC` combat missiles (arrows, fireballs, rocks, bolts, …) |
+| `battle_effect` | 369 | `CMBTFX` combat spell effects + `RESOURCE` curse and web animations |
+| `spell_effect` | 503 | `SPECFX` overland spell effects and global-enchantment animations |
+| `event` | 30 | `EVENTS` random-event cards + `RELOAD` lair/dungeon encounter art |
 | `wizard` | 180 | `WIZARDS`, `LILWIZ`, `MOODWIZ`, `PORTRAIT`, `WIZLAB` portraits |
-| **Total** | **9,633** | 4,096 × 2,508 px; ~1.6 MB PNG |
+| `font` | 752 | `FONTS.LBX` eight bitmap faces, 94 ASCII glyphs each |
+| **Total** | **14,666** | 4,096 × 4,956 px; ~2.5 MB PNG |
 
 Each `mom_sprites.json` entry:
 
@@ -83,7 +109,9 @@ Each `mom_sprites.json` entry:
   "frame": 0,
   "frames": 4,
   "x": 2640, "y": 160, "w": 28, "h": 30,
-  "blank": false
+  "label": "Mystic X",
+  "blank": false,
+  "empty": false
 }
 ```
 
@@ -93,17 +121,91 @@ sizes. `name` is present only when the sprite is a known hero (for example
 `FIGURES2/X` and `PORTRAIT/unknown` are both Mystic X). `blank` marks 1×1
 placeholders.
 
+### Sprite identification
+
+Every sprite has a `label`, so nothing in the sheet is unidentified:
+
+- Description-bearing art is labelled with the description (`fire bolt`,
+  `sword1`, `mithril`).
+- Terrain tiles get a semantic tile-bank label (`grassland`, `shore tile 42`,
+  `mountain mask 5`, `river mouth tile 197`).
+- Unit status icons are labelled with the unit name (`Spearmen`, `Nagas`);
+  hero icons and figures use the hero name.
+- FIGURES use the roster name (`Halflings Swordsmen`, `Fire Elemental`).
+- Art with only an internal code keeps it, with its variant number where
+  needed (`FIREWALL 13`, `ARROW 2`, `LAIR 4`, `MASK 7`). These 3,547 code-like
+  labels are the CMB walls/missiles/tiles, the map masks and lair cards, plus a
+  few FIGURES groups outside the roster map (`CATAPULT`, `ORPRIEST`,
+  `BEHOLDE7`).
+- `empty` marks a frame that draws no pixels (268 frames: 199 image-art states
+  and placeholders, plus 69 blank font glyphs).
+
+### Fonts
+
+`FONTS.LBX` entry 0 holds eight bitmap faces, each 94 ASCII glyphs from code 32
+(`' '`) to 125. They are all in the `font` band:
+
+![The eight extracted bitmap font faces](docs/screenshots/fonts.png)
+
+| Index | Name | Height |
+| ---: | --- | ---: |
+| 0 | `tiny` | 6 |
+| 1 | `small` | 6 |
+| 2 | `medium` | 9 |
+| 3 | `medium_bold` | 9 |
+| 4 | `serif` | 10 |
+| 5 | `huge` | 16 |
+| 6 | `tiny_crypt` | 5 |
+| 7 | `serif_crypt` | 10 |
+
+Each glyph is a white-on-transparent mask at its native width and face height;
+the original game applies the chosen font palette/stroke when drawing. Font
+entries add `font`, `fontIndex`, `character`, `code` and `advance` to the normal
+sprite fields (`advance = width + 1`, the game's 1px letter spacing). For
+example `FONTS/font0_65/0` is `label: "tiny font 'A'"`, `character: "A"`,
+`code: 65`, `advance: 4`. The space and blank glyphs have `"empty": true`.
+
+### Battle scene and map art
+
+The battle scene is built from several archives, all included:
+
+- `battle_terrain` — `COMBAT`, `DESERT` and `TUNDRA` plus the eight `CMB*`
+  banks: isometric floors, roads, water, hills, trees and rocks for each
+  terrain type. `CMBTCITY`/`CMBTWALL` add the city-combat ground, houses, city
+  base and stone/wood/fire walls; `WALLRISE` is the wall-raising animation.
+- `projectile` — `CMBMAGIC` missile animations, one eight-frame group each
+  (arrow, fireball, rocks, death bolt, ice bolt, …).
+- `battle_effect` — `CMBTFX` combat spell effects from Fire Bolt and Disrupt
+  through Fireball, Lightning, Summoning and Fire Storm, plus the `RESOURCE`
+  curse/web animations.
+- `spell_effect` — `SPECFX` overland spell and global-enchantment animations.
+- `map_feature` — `MAPBACK` map overlays: towers, temples, keeps, ruins,
+  mines, mithril/adamantium/gold/gems and the other minerals, magic nodes,
+  roads and masks; `RESOURCE`/`CHRIVER` add the chaos water/river tiles and the
+  nine-frame volcano animation. `event` also carries the `RELOAD`
+  lair/dungeon encounter illustrations.
+
+### Retail data quirks
+
+`MONSTER.LBX` entry 4 (`Fire Elemental`) is a text card, not a portrait, in the
+retail archive: the Fire Elemental is a combat-only summon and the game has no
+overland portrait for it. The extractor faithfully emits that card as
+`MONSTER/Fire_Elemental/0`; the creature's eight-orientation combat figures are
+in `FIGURE11` under `FIREELEM`, and the validator pins both entries. The five
+`**` monster entries are 1×1 placeholders and are marked `"blank": true`.
+
 ## Statistics (`mom_stats.json`)
 
 Separate from the sprite mapping. Every field is a decoded archive value, not a
-guess:
+guess; every record also keeps its full source bytes as a `raw` hex string, so
+undecoded fields are preserved rather than lost:
 
 | Section | Records | Contents |
 | --- | ---: | --- |
-| `units` | 170 | melee/ranged/defense/resistance/movement, cost, upkeep, hits, figures, raw realm byte, status-icon key, hero name |
-| `buildings` | 35 | production cost, upkeep, prerequisites, raw category |
-| `terrain` | 770 | `TERRSTAT` foot/forester/mountainwalk/swimming/sailing values |
-| `spells` | 214 | name, realm, rarity, combat flag, kind/type, casting/research cost, effect family, summon unit |
+| `units` | 170 | melee/ranged/defense/resistance/movement, cost, upkeep, hits, figures, raw realm byte, status-icon key, hero name, raw 36-byte record |
+| `buildings` | 35 | production cost, upkeep, prerequisites, raw category, raw 52-byte record |
+| `terrain` | 770 | `TERRSTAT` foot/forester/mountainwalk/swimming/sailing values, raw 6-byte record |
+| `spells` | 214 | name, realm, rarity, combat flag, kind/type, casting/research cost, effect family/param, flags, summon unit, raw 36-byte record |
 | `vocabulary` | 92 units / 12 races / 5 realms / 18 retorts | the executable's name block |
 
 Pinned examples the validator checks:
@@ -121,6 +223,77 @@ Caveats recorded in the JSON itself:
 - Per-turn building effects, city food/production yields and spell effects are
   not in these archives; they are manual-sourced overlays and are not emitted.
 
+## Coverage: what is not in the JSON
+
+The extractor deliberately emits normalized art plus decoded rule data, not a
+dump of every archive. Measured against the retail data (101 `.LBX` files):
+
+| Group | Emitted | Not emitted |
+| --- | ---: | --- |
+| Sprite art | 14,666 frames | 3,633 image frames |
+| Rule tables | units, buildings, terrain, spells, vocabulary | 14 data tables (items, heroes, names, text) |
+| Audio | — | ~4.4 MB: 154 sound entries, 116 music entries, 22 driver entries, 2 intro entries |
+| Fonts/palettes | 8 bitmap font faces; main palette used for decoding | 6 other screen palettes |
+| UI screens | — | `ARMYLIST`, `BOOK`, `CONQUEST`, `DIPLOMAC`, `HALOFAM`, `HIRE`, `INTRO`, `LOAD`, `LOSE`, `MAIN`, `MAINSCRN`, `NEWGAME`, `SCROLL`, `WIN` |
+
+Unmapped image art is mostly UI, screen and icon art. These are the exact
+remaining frames per source archive:
+
+| Archive | Frames | Main content |
+| --- | ---: | --- |
+| `SPLMASTR` | 940 | wizard spell-mastery animations |
+| `WIN` | 454 | ending sequence |
+| `DIPLOMAC` | 447 | diplomacy screen |
+| `INTRO` | 330 | intro movie |
+| `SPELLSCR` | 195 | spell-casting screen |
+| `SPELLOSE` | 142 | spell overlay/scene art |
+| `SPECIAL` | 107 | ability icons |
+| `CONQUEST` | 99 | conquest screen |
+| `COMPIX` | 93 | combat UI/icons |
+| `MAIN` | 90 | main screen |
+| `RESOURCE` | 82 | remaining UI art |
+| `MAGIC` | 80 | spellbook gems/books/staves |
+| `LOSE` | 80 | defeat sequence |
+| `CHRIVER` | 77 | duplicate chaos water/curse art |
+| `NEWGAME` | 58 | new-game screen |
+| `UNITVIEW` | 52 | unit-view icons |
+| `SCROLL` | 46 | scroll/book art |
+| `SPECIAL2` | 44 | ability icons |
+| `BACKGRND` | 37 | remaining city-screen art |
+| `HALOFAM` | 33 | hall of fame |
+| `MAINSCRN` | 29 | title screen |
+| `WIZLAB` | 27 | remaining wizard-lab art |
+| `LOAD` | 21 | load/save screen |
+| `RELOAD` | 16 | load/save screen art |
+| `ARMYLIST` | 15 | army list UI |
+| `VORTEX` | 13 | vortex spell art |
+| `SPELLS` | 12 | spellbook art |
+| `BOOK` | 8 | spellbook page art |
+| `HIRE` | 6 | hire screen |
+| **Total** | **3,633** | |
+
+The missing **data tables** are:
+
+| Archive | Records | Contents |
+| --- | ---: | --- |
+| `BUILDESC` | 36 | building description text |
+| `CITYNAME` | 14 | city-name pools |
+| `DESC` | 241 | spell/ability description text |
+| `DIPLOMSG` | 74 + 1,110 | diplomacy messages |
+| `EVENTMSG` | 126 | random-event messages |
+| `HELP` | 217 + 1,614 | help pages |
+| `HERODATA` | 150 | hero records |
+| `HLPENTRY` | 41 entries | help-page index |
+| `ITEMDATA` | 250 | item definitions |
+| `ITEMPOW` | 67 | item powers |
+| `LISTDAT` | 75 | list data |
+| `MESSAGE` | 100 | miscellaneous messages |
+| `NAMES` | 200 | name pool |
+| `TERRTYPE` | 5 | terrain type/join records |
+
+`TERRAIN.LBX` is decoded by its own tile-bank reader (all 1,751 frames), but its
+`TERRTYPE` join data is consumed, not emitted.
+
 ## Source layout
 
 ```
@@ -128,8 +301,11 @@ MomExtractor.csproj   .NET 8 console project, no package references
 Program.cs            CLI, archive scan, palette load, output flow
 SheetBuilder.cs       category-banded sheet packer + sprite JSON
 StatsBuilder.cs       units/buildings/terrain/spells JSON
+JsonOutput.cs         shared single-line JSON serializer settings
 TerrainSheet.cs       TERRAIN.LBX tile bank, both planes
+FontSheet.cs          FONTS.LBX eight-face bitmap font decoder
 HeroNames.cs          35 heroes in archive order
+FigureNames.cs        FIGURES group -> roster display name
 UnitTable.cs          170x36 unit table from MAGIC.EXE
 UnitIconTable.cs      unit -> UNITS1/UNITS2 status icon
 UnitNames.cs          executable name block (units/races/realms/retorts)

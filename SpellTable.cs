@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Text;
 
 namespace MomExtract;
@@ -46,7 +46,8 @@ public static class SpellTable
 
     public sealed record Spell(
         int Index, string Name, string Realm, string Rarity, bool Combat, int Kind, int Type,
-        int CastingCost, int ResearchCost, int EffectFamily, int? SummonUnit);
+        int CastingCost, int ResearchCost, int EffectFamily, int EffectParam, int Flags,
+        int? SummonUnit, string Raw);
 
     public static List<Spell> Decode(IReadOnlyList<byte[]> records)
     {
@@ -71,13 +72,14 @@ public static class SpellTable
             int research = BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(28));
             int family = BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(30));
             int param = BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(32));
+            int flags = BinaryPrimitives.ReadUInt16LittleEndian(r.AsSpan(34));
 
             bool summon = family is >= SummonFamilyMin and <= SummonFamilyMax
                           || (param >= FirstSummonUnitId && param < 512 && !combat);
             int? summonUnit = summon && param >= FirstSummonUnitId ? param : null;
 
             spells.Add(new Spell(i, name, realmName, RarityOf(research), combat, kind, r[21],
-                cast, research, family, summonUnit));
+                cast, research, family, param, flags, summonUnit, Convert.ToHexString(r)));
         }
         return spells;
     }
