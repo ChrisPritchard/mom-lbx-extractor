@@ -15,18 +15,27 @@ extract_output/
 All three JSON files are written as a single line with no BOM, so the
 manifest, sprite index and statistics file are consistent.
 
-There is no game-engine dependency and no per-archive output. No game data is
-committed; the tool must be run against your own copy of the game. The
-screenshots below are derived output from a legally-owned install.
+There is no game-engine dependency and no per-archive output. The tool writes
+only to `--out`; `extract_output/` is git-ignored and the extractor source ships
+no game data. The screenshots under `docs/screenshots/` are a documentation
+exception: they are downscaled, watermarked captures of derived output from a
+legally-owned install, and are not asset packs. See
+[Attribution and data](#attribution-and-data).
 
 ## Screenshots
 
 ![Combined sheet overview](docs/screenshots/sheet-overview.png)
 
-The full page, downscaled. The sheet is 14,666 frames in fifteen horizontal
-bands: unit figures, status icons, monsters, items, city art, city-view icons,
-terrain, map features, battle terrain, missiles, battle effects, spell effects,
-events, wizard/hero portraits and bitmap fonts.
+The full page, downscaled and watermarked. The sheet is 14,666 frames in
+fifteen horizontal bands: unit figures, status icons, monsters, items, city art,
+city-view icons, terrain, map features (including the fog-of-war edges), battle
+terrain, missiles, battle effects, spell effects, events, wizard/hero portraits
+and bitmap fonts.
+
+These images are documentation, not assets. Every screenshot has been
+downscaled to 700 px wide and carries a repeating watermark plus a footer
+notice, so no sprite is at native resolution and the raw pixels cannot be
+recovered from it. The disclaimer at the end explains the terms.
 
 | Unit figures | City + terrain |
 | --- | --- |
@@ -63,8 +72,9 @@ python verify.py extract_output
 ```
 
 The checker pins the frame counts, requires one representative sprite from every
-art family, verifies that the three JSON files are single-line without a BOM,
-and re-checks the game-statistics values below.
+art family, checks that all fourteen fog-of-war masks are present and labelled,
+verifies that the three JSON files are single-line without a BOM, and re-checks
+the game-statistics values below.
 
 The extraction was also cross-checked against the historical per-archive atlases
 from the `slop-work/mom-reborn` prototype: every archive shared with that
@@ -84,7 +94,7 @@ adjacent. Measured on the retail data:
 | `city` | 544 | `CITYSCAP`/`CITYWALL` screen art + `MAPBACK` walled/unwalled city markers |
 | `city_icon` | 56 | `BACKGRND` city-view food/production/gold/power/research icons, workers, farmers and rebels |
 | `terrain` | 1,751 | `TERRAIN` Arcanus and Myrror tiles |
-| `map_feature` | 238 | `MAPBACK` sites, minerals, magic nodes, roads and masks + `RESOURCE`/`CHRIVER` chaos water, rivers and volcano animation |
+| `map_feature` | 238 | `MAPBACK` sites, minerals, magic nodes, roads, fog-of-war edges and overlay masks + `RESOURCE`/`CHRIVER` chaos water, rivers and volcano animation |
 | `battle_terrain` | 2,447 | `COMBAT`/`DESERT`/`TUNDRA` and eight `CMB*` tile banks, `CMBTCITY`, `CMBTWALL`, `WALLRISE` |
 | `projectile` | 486 | `CMBMAGIC` combat missiles (arrows, fireballs, rocks, bolts, …) |
 | `battle_effect` | 369 | `CMBTFX` combat spell effects + `RESOURCE` curse and web animations |
@@ -123,7 +133,8 @@ placeholders.
 
 ### Sprite identification
 
-Every sprite has a `label`, so nothing in the sheet is unidentified:
+Every sprite has a `label`, even when the best available name is an internal
+code:
 
 - Description-bearing art is labelled with the description (`fire bolt`,
   `sword1`, `mithril`).
@@ -133,10 +144,9 @@ Every sprite has a `label`, so nothing in the sheet is unidentified:
   hero icons and figures use the hero name.
 - FIGURES use the roster name (`Halflings Swordsmen`, `Fire Elemental`).
 - Art with only an internal code keeps it, with its variant number where
-  needed (`FIREWALL 13`, `ARROW 2`, `LAIR 4`, `MASK 7`). These 3,547 code-like
-  labels are the CMB walls/missiles/tiles, the map masks and lair cards, plus a
-  few FIGURES groups outside the roster map (`CATAPULT`, `ORPRIEST`,
-  `BEHOLDE7`).
+  needed (`FIREWALL 13`, `ARROW 2`, `LAIR 4`, `MASK1`). These 3,533 code-like
+  labels are the CMB walls/missiles/tiles and lair cards, plus a few FIGURES
+  groups outside the roster map (`CATAPULT`, `ORPRIEST`, `BEHOLDE7`).
 - `empty` marks a frame that draws no pixels (268 frames: 199 image-art states
   and placeholders, plus 69 blank font glyphs).
 
@@ -181,9 +191,30 @@ The battle scene is built from several archives, all included:
 - `spell_effect` — `SPECFX` overland spell and global-enchantment animations.
 - `map_feature` — `MAPBACK` map overlays: towers, temples, keeps, ruins,
   mines, mithril/adamantium/gold/gems and the other minerals, magic nodes,
-  roads and masks; `RESOURCE`/`CHRIVER` add the chaos water/river tiles and the
-  nine-frame volcano animation. `event` also carries the `RELOAD`
-  lair/dungeon encounter illustrations.
+  roads, fog-of-war edges and overlay masks; `RESOURCE`/`CHRIVER` add the
+  chaos water/river tiles and the nine-frame volcano animation. `event` also
+  carries the `RELOAD` lair/dungeon encounter illustrations.
+
+### Fog of war
+
+The overland map starts black and is revealed one tile at a time, but the
+boundary of what you have explored is not a hard tile edge: it is a fuzzy,
+dithered line. That line is the fourteen 20x18 masks at `MAPBACK` entries
+0-13, all fourteen included in the `map_feature` band under the `fog_of_war`
+subcategory (they are all named `MASK` in the archive, so the extractor
+identifies them by entry index):
+
+- eight line pieces: four orthogonal (`fog line N`, `E`, `S`, `W`) and four
+  diagonal (`fog line NE`, `SE`, `SW`, `NW`);
+- six corner pieces: `fog corner NW`, `fog corner NE`, `fog corner SE`,
+  `fog corner SW`, `fog corner NW+SE`, `fog corner SW+NE`.
+
+The engine paints the black interior of a fully unexplored tile itself, so
+these masks are the complete fog-of-war art in the archives. For each explored
+tile it draws the mask for every neighbour that is still unexplored, and that
+is what produces the dithered boundary. The classification was cross-checked
+against the fog mapping in the open-source
+[openMoM](https://github.com/Jakz/openmom) viewport code.
 
 ### Retail data quirks
 
@@ -306,6 +337,7 @@ TerrainSheet.cs       TERRAIN.LBX tile bank, both planes
 FontSheet.cs          FONTS.LBX eight-face bitmap font decoder
 HeroNames.cs          35 heroes in archive order
 FigureNames.cs        FIGURES group -> roster display name
+FogOfWar.cs           MAPBACK fog-of-war edge identification
 UnitTable.cs          170x36 unit table from MAGIC.EXE
 UnitIconTable.cs      unit -> UNITS1/UNITS2 status icon
 UnitNames.cs          executable name block (units/races/realms/retorts)
@@ -330,8 +362,21 @@ The LBX and image formats were cross-checked against the community
 [LbxTools](https://github.com/pgrudzien12/LbxTools) project and re-implemented
 here as a single-purpose, dependency-free tool.
 
+## Built with
+
+This project was built with **DeepSeek V4.1 Flash** in **DeepSeek Harness**.
+
 ## Attribution and data
 
-Master of Magic is a trademark of its respective owners. This tool contains no
-game code or art. It reads your legally-owned installation and writes derived
-files; those derived files are not distributed with the tool.
+Master of Magic is a trademark of its respective owners. The extractor source
+contains no game code or art. It reads your legally-owned installation and
+writes derived files to `--out`; those derived files are not distributed with
+the tool.
+
+The one committed exception is `docs/screenshots/`: those six PNGs are
+documentation captures of derived output and therefore contain Master of Magic
+imagery. They are deliberately downscaled to 700 px wide and overlaid with a
+repeating watermark and a footer notice, so no sprite is at native resolution
+and the original pixels cannot be recovered cleanly from them. They exist only
+to illustrate this README and must not be reused as assets. To obtain the actual
+art, run the extractor against your own copy of the game.

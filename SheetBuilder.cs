@@ -320,10 +320,14 @@ public static class SheetBuilder
             entryNamePrefixes: new[] { "CITYICON", "CITYICO2", "CITYICO3" }));
 
         // Overland map features. MAPBACK's city markers stay in the city band;
-        // everything else (sites, ores, nodes, roads, masks) is map art.
+        // the fourteen 20x18 fog-of-war edges (entries 0-13, all named MASK) get
+        // their own subcategory; everything else (sites, ores, nodes, roads) is
+        // map art.
         Add("MAPBACK",
             Rule("city", "map_city_icons", 2,
                 entryNames: new[] { "MAPCITY", "CITYNOWA" }),
+            Rule("map_feature", "fog_of_war", 0,
+                entryNames: new[] { "MASK" }),
             Rule("map_feature", "map_features", 0,
                 excludeEntryNames: new[] { "MAPCITY", "CITYNOWA" }));
 

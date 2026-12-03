@@ -164,7 +164,9 @@ public static class Program
             if (iconLabels != null
                 && iconLabels.TryGetValue($"{archiveName}:{entry.Index}", out string? iconLabel))
                 label = iconLabel;
-            if (variant != "1" && IsCodeLike(label))
+            if (FogOfWar.Identify(archiveName, entry.Index) is { } fogLabel)
+                label = fogLabel;
+            else if (variant != "1" && IsCodeLike(label))
                 label = $"{label} {variant}";
 
             for (int fi = 0; fi < img!.FrameCount; fi++)

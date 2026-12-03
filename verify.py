@@ -48,6 +48,8 @@ REQUIRED_IDS = {
     "BACKGRND/power_icon/0": "city-view power icon",
     "MAPBACK/mithril/0": "map mineral feature",
     "MAPBACK/unowned_tower/0": "map site feature",
+    "MAPBACK/MASK/0": "fog-of-war edge mask",
+    "MAPBACK/MASK_14/0": "fog-of-war corner mask",
     "EVENTS/METEOR/0": "random event card",
     "RELOAD/LAIR/0": "lair/dungeon encounter card",
     "COMBAT/grass_1/0": "battle terrain tile",
@@ -66,6 +68,8 @@ LABEL_CHECKS = {
     "TERRAIN/tile162/0": "grassland",
     "UNITS2/STATFIG2_78": "Nagas",
     "FONTS/font0_65/0": "tiny font 'A'",
+    "MAPBACK/MASK/0": "fog line NE",
+    "MAPBACK/MASK_14/0": "fog corner SW",
 }
 
 
@@ -155,6 +159,15 @@ def check_sheet(out_dir: str, errors: list[str]) -> int:
         found = by_id.get(sid)
         if found is not None and found.get("label") != expected:
             errors.append(f"{sid}: label {found.get('label')!r}, expected {expected!r}")
+
+    # The fog of war is fourteen edge masks in MAPBACK, not fill tiles: the
+    # engine paints the black interior of unexplored tiles itself.
+    fog = [s for s in sprites if s.get("subcategory") == "fog_of_war"]
+    if len(fog) != 14:
+        errors.append(f"fog_of_war sprites: {len(fog)}, expected 14")
+    for s in fog:
+        if s.get("category") != "map_feature" or s.get("archive") != "MAPBACK":
+            errors.append(f"{s.get('id')}: fog sprite outside MAPBACK/map_feature")
 
     # Fonts are 8 faces x 94 ASCII glyphs, each with its own metrics.
     fonts = [s for s in sprites if s.get("category") == "font"]
