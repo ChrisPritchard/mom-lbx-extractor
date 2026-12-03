@@ -1,0 +1,1 @@
+dotnet run -c Release -- --game "C:\Program Files (x86)\Steam\steamapps\common\Master of Magic Classic" --out extract_output
