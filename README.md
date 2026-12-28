@@ -76,10 +76,6 @@ art family, checks that all fourteen fog-of-war masks are present and labelled,
 verifies that the three JSON files are single-line without a BOM, and re-checks
 the game-statistics values below.
 
-The extraction was also cross-checked against the historical per-archive atlases
-from the `slop-work/mom-reborn` prototype: every archive shared with that
-extraction matches frame-for-frame and pixel-for-pixel.
-
 ## Sprite sheet
 
 One 4096-wide page in horizontal bands, 2 px padding, animation frames
